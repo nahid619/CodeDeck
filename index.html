@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CodeRun — Online Compiler</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Syne:wght@500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+
+  <div id="app">
+
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="logo">&#9654; CodeRun</span>
+
+        <div class="control-group">
+          <div class="select-wrap">
+            <select id="langSelect">
+              <option value="javascript">JavaScript</option>
+              <option value="python">Python</option>
+              <option value="java">Java</option>
+              <option value="cpp">C++</option>
+              <option value="c">C</option>
+              <option value="go">Go</option>
+              <option value="rust">Rust</option>
+              <option value="php">PHP</option>
+              <option value="typescript">TypeScript</option>
+              <option value="ruby">Ruby</option>
+            </select>
+            <span class="select-arrow">&#8964;</span>
+          </div>
+
+          <button id="runBtn" class="run-btn">
+            <span class="run-icon">&#9654;</span>
+            <span id="runText">Run</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="clearBtn" class="icon-btn" title="Clear output">&#10005; Clear</button>
+        <button id="themeBtn" class="icon-btn" title="Toggle theme">
+          <span id="themeIcon">&#9788;</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN SPLIT LAYOUT -->
+    <div class="main">
+
+      <!-- EDITOR PANEL (TOP) -->
+      <div class="editor-panel" id="editorPanel">
+        <div class="panel-label">EDITOR</div>
+        <div id="monacoEditor"></div>
+      </div>
+
+      <!-- DRAG DIVIDER -->
+      <div class="resizer" id="resizer">
+        <div class="resizer-dots"></div>
+      </div>
+
+      <!-- BOTTOM PANEL -->
+      <div class="bottom-panel" id="bottomPanel">
+
+        <div class="tabs">
+          <button class="tab active" data-tab="output">Output</button>
+          <button class="tab" data-tab="input">Stdin / Input</button>
+        </div>
+
+        <div class="tab-content active" id="tab-output">
+          <div class="output-area" id="outputArea">
+            <span class="output-placeholder">Hit Run to see output here...</span>
+          </div>
+        </div>
+
+        <div class="tab-content" id="tab-input">
+          <textarea
+            id="stdinArea"
+            class="stdin-area"
+            placeholder="Type your program's input here (stdin)&#10;Each line = one input. This will be passed to your program when you hit Run."
+            spellcheck="false"
+          ></textarea>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- STATUS BAR -->
+    <footer class="statusbar">
+      <span id="statusLang">JavaScript</span>
+      <span class="sep">|</span>
+      <span id="statusCursor">Ln 1, Col 1</span>
+      <span class="sep">|</span>
+      <span id="statusMsg">Ready</span>
+      <div class="statusbar-right">
+        <span>UTF-8</span>
+        <span class="sep">|</span>
+        <span>Piston API</span>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- Monaco Editor loader -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs/loader.min.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
