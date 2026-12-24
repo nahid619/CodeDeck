@@ -3,7 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>CodeRun — JS & Python IDE</title>
+  <title>CodeDeck — JS & Python IDE</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <!-- Before anything is drawn, so a light theme never flashes dark -->
+  <script>
+    (function () {
+      var theme = new URLSearchParams(location.search).get("theme");
+      try { theme = theme || localStorage.getItem("codedeck:theme"); } catch (e) {}
+      if (theme === "light") document.documentElement.setAttribute("data-theme", "light");
+    })();
+  </script>
   <link rel="stylesheet" href="style.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Syne:wght@500;600&display=swap" rel="stylesheet">
@@ -15,51 +24,43 @@
     <!-- TOP BAR -->
     <header class="topbar">
       <div class="topbar-left">
-        <span class="logo">&#9654; CodeRun</span>
-
-        <div class="control-group">
-          <div class="select-wrap">
-            <select id="langSelect">
-              <optgroup label="Offline (no internet needed)">
-                <option value="javascript">JavaScript</option>
-                <option value="python">Python</option>
-              </optgroup>
-            </select>
-            <span class="select-arrow">&#8964;</span>
-          </div>
-
-          <button id="runBtn" class="run-btn">
-            <span class="run-icon">&#9654;</span>
-            <span id="runText">Run</span>
-          </button>
+        <span class="logo">&#9654; CodeDeck</span>
+        <div class="select-wrap">
+          <select id="langSelect" aria-label="Language">
+            <option value="javascript">JavaScript</option>
+            <option value="python">Python</option>
+          </select>
+          <span class="select-arrow">&#8964;</span>
         </div>
-
-        <!-- Pyodide loading indicator -->
-        <div id="pyodideStatus" class="pyodide-status" style="display:none">
-          <span class="py-dot"></span>
-          <span id="pyodideMsg">Loading Python...</span>
-        </div>
+        <button id="runBtn" class="run-btn" title="Ctrl+Enter">
+          <span class="run-icon">&#9654;</span><span>Run</span>
+        </button>
+        <button id="stopBtn" class="run-btn stop-btn" hidden>
+          <span class="run-icon">&#9632;</span><span>Stop</span>
+        </button>
       </div>
 
       <div class="topbar-right">
-        <button id="clearBtn" class="icon-btn">&#10005; Clear</button>
-        <button id="themeBtn" class="icon-btn">
-          <span id="themeIcon">&#9788;</span>
-        </button>
+        <button id="resetBtn" class="icon-btn" title="Start this code over. Ctrl+Z brings it back.">&#8634;<span class="btn-word"> Reset</span></button>
+        <button id="clearBtn" class="icon-btn" title="Clear the output">&#10005;<span class="btn-word"> Clear</span></button>
+        <button id="themeBtn" class="icon-btn" title="Light or dark"><span id="themeIcon">&#9788;</span></button>
       </div>
     </header>
 
     <!-- MAIN SPLIT LAYOUT -->
-    <div class="main">
+    <div class="main" id="main">
 
       <!-- EDITOR PANEL -->
-      <div class="editor-panel" id="editorPanel">
-        <div class="panel-label" id="panelLabel">EDITOR &mdash; JAVASCRIPT &mdash; runs in browser</div>
+      <div class="editor-panel">
+        <div class="panel-label">
+          <span id="fileName" class="file-name"></span>
+          <span id="loading" class="loading" hidden><span class="py-dot"></span><span id="loadingText"></span></span>
+        </div>
         <div id="monacoEditor"></div>
       </div>
 
       <!-- DRAG DIVIDER -->
-      <div class="resizer" id="resizer">
+      <div class="resizer" id="resizer" role="separator" aria-orientation="horizontal" aria-label="Resize the output" tabindex="0">
         <div class="resizer-dots"></div>
       </div>
 
@@ -68,27 +69,24 @@
 
         <div class="tabs">
           <button class="tab active" data-tab="output">Output</button>
-          <button class="tab" data-tab="plots">Plots</button>
-          <button class="tab" data-tab="input">Stdin / Input</button>
+          <button class="tab" data-tab="plots" id="plotsTab">Plots</button>
+          <button class="tab" data-tab="input">Input</button>
         </div>
 
         <div class="tab-content active" id="tab-output">
-          <div class="output-area" id="outputArea">
-            <span class="output-placeholder">Hit Run to see output here...</span>
-          </div>
+          <div class="output-area" id="outputArea"></div>
         </div>
 
         <div class="tab-content" id="tab-plots">
-          <div class="plots-area" id="plotsArea">
-            <span class="output-placeholder">Matplotlib plots will appear here...</span>
-          </div>
+          <div class="plots-area" id="plotsArea"></div>
         </div>
 
         <div class="tab-content" id="tab-input">
           <textarea
             id="stdinArea"
             class="stdin-area"
-            placeholder="Type your program's input here (stdin)&#10;Each line = one input."
+            aria-label="Prepared input"
+            placeholder="Optional. Your program asks for input in the Output tab while it runs.&#10;To answer in advance, type the answers here, one per line."
             spellcheck="false"
           ></textarea>
         </div>
@@ -98,22 +96,15 @@
 
     <!-- STATUS BAR -->
     <footer class="statusbar">
-      <span id="statusLang">JavaScript</span>
+      <span id="statusLang"></span>
       <span class="sep">|</span>
       <span id="statusCursor">Ln 1, Col 1</span>
       <span class="sep">|</span>
-      <span id="statusMsg">Ctrl+Enter to run</span>
-      <div class="statusbar-right">
-        <span id="statusEngine">Browser</span>
-        <span class="sep">|</span>
-        <span>UTF-8</span>
-      </div>
+      <span id="statusMsg">Ready</span>
     </footer>
 
   </div>
 
-  <!-- Pyodide -->
-  <script src="https://cdn.jsdelivr.net/pyodide/v0.25.1/full/pyodide.js"></script>
   <!-- Monaco -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs/loader.min.js"></script>
   <script src="script.js"></script>

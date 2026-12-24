@@ -1,5 +1,6 @@
 /* ── Reset & Base ── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 
 :root {
   --font-ui:   'Syne', sans-serif;
@@ -31,9 +32,10 @@
 
   --out-stdout:  #4ade80;
   --out-stderr:  #f87171;
-  --out-system:  #6b7280;
+  --out-system:  #9ca3af;
   --out-warn:    #fbbf24;
-  --out-time:    #555560;
+  --out-input:   #7dd3fc;
+  --out-time:    #7c7c88;
 }
 
 [data-theme="light"] {
@@ -63,7 +65,9 @@
   --out-stdout:  #15803d;
   --out-stderr:  #dc2626;
   --out-system:  #6b7280;
-  --out-time:    #aaaaaa;
+  --out-warn:    #92400e;
+  --out-input:   #0369a1;
+  --out-time:    #71717a;
 }
 
 html, body { height: 100%; overflow: hidden; }
@@ -80,6 +84,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -96,7 +101,7 @@ body {
   gap: 12px;
 }
 
-.topbar-left  { display: flex; align-items: center; gap: 16px; flex: 1; min-width: 0; }
+.topbar-left  { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .topbar-right { display: flex; align-items: center; gap: 8px; }
 
 .logo {
@@ -106,9 +111,8 @@ body {
   color: var(--text-logo);
   white-space: nowrap;
   letter-spacing: -0.3px;
+  margin-right: 8px;
 }
-
-.control-group { display: flex; align-items: center; gap: 8px; }
 
 .select-wrap { position: relative; display: flex; align-items: center; }
 
@@ -156,7 +160,8 @@ body {
 
 .run-btn:hover  { background: var(--bg-run-hover); }
 .run-btn:active { transform: scale(0.97); }
-.run-btn.running { background: #374151; cursor: not-allowed; }
+.stop-btn       { background: #dc2626; }
+.stop-btn:hover { background: #b91c1c; }
 
 .run-icon { font-size: 10px; }
 
@@ -175,20 +180,24 @@ body {
 
 .icon-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
 
-/* ── Pyodide Status ── */
-.pyodide-status {
+/* ── "Loading Python..." ── */
+.loading {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
-  color: var(--text-secondary);
+  min-width: 0;
+  color: var(--text-accent);
+  text-transform: none;
+  letter-spacing: 0;
   font-family: var(--font-code);
 }
+.loading span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .py-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  flex-shrink: 0;
   background: var(--text-accent);
   animation: pulse 1.2s ease-in-out infinite;
 }
@@ -197,15 +206,19 @@ body {
 
 /* ── Panel Label ── */
 .panel-label {
-  font-size: 10px;
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  flex-shrink: 0;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 1px;
+  letter-spacing: 0.3px;
   color: var(--text-secondary);
   padding: 5px 14px 4px;
   background: var(--bg-topbar);
   border-bottom: 1px solid var(--border);
-  text-transform: uppercase;
 }
+.file-name { flex-shrink: 1; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Main Layout ── */
 .main { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
@@ -219,11 +232,13 @@ body {
   background: var(--bg-panel);
 }
 
-#monacoEditor { flex: 1; width: 100%; height: 100%; }
+#monacoEditor { flex: 1; min-height: 0; width: 100%; }
+#monacoEditor > .output-placeholder { display: block; padding: 14px; }
 
 /* ── Resizer ── */
 .resizer {
-  height: 6px;
+  height: 10px;
+  touch-action: none;
   background: var(--resizer-bg);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
@@ -234,15 +249,18 @@ body {
   flex-shrink: 0;
 }
 
-.resizer:hover { background: var(--bg-hover); }
-.resizer-dots { width: 40px; height: 2px; border-radius: 1px; background: var(--resizer-dot); }
+.resizer:hover, .resizer:active { background: var(--bg-hover); }
+.resizer:hover .resizer-dots, .resizer:active .resizer-dots { background: var(--text-accent); }
+.resizer:focus-visible { outline: 2px solid var(--text-accent); outline-offset: -2px; }
+.resizer-dots { width: 40px; height: 3px; border-radius: 2px; background: var(--resizer-dot); }
 
 /* ── Bottom Panel ── */
 .bottom-panel {
   display: flex;
   flex-direction: column;
-  height: 220px;
-  min-height: 80px;
+  height: 35%;
+  min-height: 90px;
+  max-height: calc(100% - 130px); /* the editor always stays visible */
   flex-shrink: 0;
   background: var(--bg-panel);
   overflow: hidden;
@@ -287,12 +305,28 @@ body {
 
 .output-placeholder { color: var(--text-secondary); font-style: italic; font-family: var(--font-code); font-size: 12.5px; }
 
-.out-line    { display: block; white-space: pre-wrap; word-break: break-all; }
-.out-stdout  { color: var(--out-stdout); }
-.out-stderr  { color: var(--out-stderr); }
-.out-system  { color: var(--out-system); }
-.out-warn    { color: var(--out-warn); }
-.out-time    { color: var(--out-time); font-size: 11px; }
+.output-area > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.out-out  { color: var(--out-stdout); }
+.out-err  { color: var(--out-stderr); }
+.out-warn { color: var(--out-warn); }
+.out-in   { color: var(--out-input); }
+.out-note { color: var(--out-system); }
+.out-time { color: var(--out-time); display: block; margin-top: 12px; font-size: 11px; }
+
+/* A running program asks for input */
+.ask { display: inline; }
+.ask-input {
+  width: min(260px, 60%);
+  padding: 1px 8px;
+  background: var(--bg-input);
+  color: var(--out-input);
+  border: 1px solid var(--text-accent);
+  border-radius: 4px;
+  outline: none;
+  font: inherit;
+  line-height: 1.5;
+}
+.ask-input:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-accent) 35%, transparent); }
 
 /* ── Plots Area ── */
 .plots-area {
@@ -341,30 +375,26 @@ body {
   font-size: 11px;
   color: var(--text-secondary);
   flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .statusbar .sep { margin: 0 8px; opacity: 0.4; }
-.statusbar-right { margin-left: auto; display: flex; align-items: center; }
-
-/* ── Spinner ── */
-@keyframes spin { to { transform: rotate(360deg); } }
-.spinner {
-  display: inline-block;
-  width: 11px; height: 11px;
-  border: 2px solid rgba(255,255,255,0.3);
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-  vertical-align: middle;
-  margin-right: 5px;
-}
+#statusMsg { overflow: hidden; text-overflow: ellipsis; }
 
 /* ── Scrollbars ── */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-light); border-radius: 3px; }
 
+/* ── Narrow windows, such as beside a card in DayDeck ── */
 @media (max-width: 600px) {
-  .topbar { padding: 0 10px; }
-  .logo { font-size: 13px; }
+  .topbar { padding: 0 10px; gap: 8px; }
+  .btn-word { display: none; }
+}
+@media (max-width: 430px) {
+  .logo { display: none; }
+  .topbar, .topbar-left, .topbar-right { gap: 5px; }
+  .icon-btn { padding: 5px 8px; }
+  .run-btn { padding: 6px 12px; }
 }

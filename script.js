@@ -1,571 +1,531 @@
 // ============================================================
-// CodeRun - JavaScript + Python IDE
-// JS   -> runs natively in browser (instant)
-// Python -> runs via Pyodide (WebAssembly, no server needed)
-//           supports: numpy, pandas, matplotlib, scikit-learn,
-//                     scipy, sympy, and more
+// CodeDeck — JavaScript + Python IDE
+//
+// This file is the page: editor, output, saved code, layout.
+// Programs run in workers/, in the background, so the page never freezes and a
+// program can always be stopped.
 // ============================================================
 
-// ── DOM Refs ──────────────────────────────────────────────
-const langSelect     = document.getElementById("langSelect");
-const runBtn         = document.getElementById("runBtn");
-const themeBtn       = document.getElementById("themeBtn");
-const themeIcon      = document.getElementById("themeIcon");
-const clearBtn       = document.getElementById("clearBtn");
-const outputArea     = document.getElementById("outputArea");
-const plotsArea      = document.getElementById("plotsArea");
-const stdinArea      = document.getElementById("stdinArea");
-const statusLang     = document.getElementById("statusLang");
-const statusCursor   = document.getElementById("statusCursor");
-const statusMsg      = document.getElementById("statusMsg");
-const statusEngine   = document.getElementById("statusEngine");
-const panelLabel     = document.getElementById("panelLabel");
-const pyodideStatus  = document.getElementById("pyodideStatus");
-const pyodideMsg     = document.getElementById("pyodideMsg");
-const tabs           = document.querySelectorAll(".tab");
-const tabContents    = document.querySelectorAll(".tab-content");
-const editorPanel    = document.getElementById("editorPanel");
-const bottomPanel    = document.getElementById("bottomPanel");
-const resizer        = document.getElementById("resizer");
+const $ = (id) => document.getElementById(id);
 
-// ── State ─────────────────────────────────────────────────
-let monacoEditor = null;
-let pyodide      = null;
-let pyodideReady = false;
-let pyodideLoading = false;
-let currentLang  = "javascript";
-let isDark       = true;
-let isRunning    = false;
+const langSelect  = $("langSelect");
+const runBtn      = $("runBtn");
+const stopBtn     = $("stopBtn");
+const outputArea  = $("outputArea");
+const plotsArea   = $("plotsArea");
+const stdinArea   = $("stdinArea");
+const bottomPanel = $("bottomPanel");
 
-// ── Language Defaults ──────────────────────────────────────
-const DEFAULTS = {
-  javascript: [
-    "// JavaScript — runs in your browser",
-    "// No internet needed!",
-    "",
-    "function greet(name) {",
-    "  return `Hello, ${name}!`;",
-    "}",
-    "",
-    "console.log(greet(\"World\"));",
-    "",
-    "// Array operations",
-    "const nums = [1, 2, 3, 4, 5];",
-    "const doubled = nums.map(n => n * 2);",
-    "console.log(\"Doubled:\", doubled);",
-    "console.log(\"Sum:\", nums.reduce((a, b) => a + b, 0));",
-  ].join("\n"),
+const LANGUAGES = { javascript: "JavaScript", python: "Python" };
 
-  python: [
-    "# Python — runs in your browser via Pyodide",
-    "# Supports numpy, pandas, matplotlib, scikit-learn and more!",
-    "",
-    "print(\"Hello, World!\")",
-    "",
-    "# Basic Python",
-    "nums = [1, 2, 3, 4, 5]",
-    "print(f\"Sum: {sum(nums)}\")",
-    "print(f\"Squares: {[n**2 for n in nums]}\")",
-    "",
-    "# Try uncommenting below to use ML libraries:",
-    "# import numpy as np",
-    "# arr = np.array([1, 2, 3, 4, 5])",
-    "# print(\"Mean:\", arr.mean())",
-    "# print(\"Std:\", arr.std())",
-  ].join("\n"),
+// ── Storage ────────────────────────────────────────────────
+// Everything is kept in this browser only. Inside another website (DayDeck) the
+// browser gives CodeDeck a separate storage from the one it has on its own.
+
+const store = {
+  get(key)        { try { return localStorage.getItem("codedeck:" + key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem("codedeck:" + key, value); return true; } catch { return false; } },
 };
 
-// ── Pyodide package detection ──────────────────────────────
-// Maps import names to Pyodide package names
-const PYODIDE_PACKAGES = {
-  "numpy":        "numpy",
-  "np":           "numpy",
-  "pandas":       "pandas",
-  "pd":           "pandas",
-  "matplotlib":   "matplotlib",
-  "plt":          "matplotlib",
-  "sklearn":      "scikit-learn",
-  "scipy":        "scipy",
-  "sympy":        "sympy",
-  "PIL":          "Pillow",
-  "cv2":          "opencv-python",
-  "seaborn":      "seaborn",
-  "sns":          "seaborn",
-  "plotly":       "plotly",
-  "statsmodels":  "statsmodels",
+// ── State ──────────────────────────────────────────────────
+
+let editor = null;
+let lang   = "javascript";
+let file   = { id: "main", title: "" }; // "main" is the scratchpad; DayDeck uses one file per card
+let run    = null;                      // the running program: { worker, lang, startTime, plots, printed }
+
+// ── Starting code ──────────────────────────────────────────
+
+const SAMPLES = {
+  javascript: `// JavaScript — runs in your browser
+
+function greet(name) {
+  return \`Hello, \${name}!\`;
+}
+
+console.log(greet("World"));
+
+// Array operations
+const nums = [1, 2, 3, 4, 5];
+const doubled = nums.map(n => n * 2);
+console.log("Doubled:", doubled);
+console.log("Sum:", nums.reduce((a, b) => a + b, 0));
+`,
+  python: `# Python — runs in your browser
+# numpy, pandas, matplotlib, scikit-learn and more load when you import them
+
+print("Hello, World!")
+
+nums = [1, 2, 3, 4, 5]
+print(f"Sum: {sum(nums)}")
+print(f"Squares: {[n**2 for n in nums]}")
+`,
 };
 
-function detectPackages(code) {
-  const needed = new Set();
-  // Match: import X, import X as Y, from X import Y
-  const patterns = [
-    /^import\s+([\w]+)/gm,
-    /^import\s+[\w]+\s+as\s+([\w]+)/gm,
-    /^from\s+([\w]+)\s+import/gm,
-  ];
-  patterns.forEach(re => {
-    let m;
-    while ((m = re.exec(code)) !== null) {
-      const name = m[1];
-      if (PYODIDE_PACKAGES[name]) {
-        needed.add(PYODIDE_PACKAGES[name]);
-      }
-    }
-  });
-  return [...needed];
+function startingCode() {
+  if (file.id === "main") return SAMPLES[lang];
+  return file.title ? `${lang === "python" ? "#" : "//"} ${file.title}\n\n` : "";
 }
 
-// ── Load Pyodide ───────────────────────────────────────────
-async function loadPyodideIfNeeded() {
-  if (pyodideReady) return true;
-  if (pyodideLoading) {
-    // Wait for it to finish
-    while (pyodideLoading) {
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return pyodideReady;
+// ── Files ──────────────────────────────────────────────────
+
+const codeKey = () => `code:${file.id}:${lang}`;
+
+let saveTimer = null;
+function saveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 300);
+}
+function save() {
+  if (saveTimer === null) return; // nothing changed
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!store.set(codeKey(), editor.getValue())) setStatus("This browser does not allow saving your code");
+}
+
+/** Show the code of the current file and language. */
+function showCode() {
+  langSelect.value = lang;
+  $("fileName").textContent   = file.title || (lang === "python" ? "main.py" : "main.js");
+  $("statusLang").textContent = LANGUAGES[lang];
+  if (editor) {
+    const old   = editor.getModel();
+    const model = monaco.editor.createModel(store.get(codeKey()) ?? startingCode(), lang);
+    editor.setModel(model);
+    old?.dispose();
+    const end = model.getFullModelRange();
+    if (file.id !== "main") editor.setPosition({ lineNumber: end.endLineNumber, column: end.endColumn });
   }
+  if (lang === "python") getPython(); // takes a few seconds, so begin now
+}
 
-  pyodideLoading = true;
-  pyodideStatus.style.display = "flex";
-  pyodideMsg.textContent = "Loading Python runtime...";
-  setStatus("Loading Pyodide...");
+function setLanguage(next) {
+  save();
+  lang = next;
+  store.set("lang", lang);
+  store.set(`lang:${file.id}`, lang);
+  showCode();
+}
 
+/** id: which code to show. preferred: language for a file that was never opened. */
+function openFile(id, title, preferred) {
+  if (id === file.id && editor) {
+    file.title = title;
+    return;
+  }
+  if (editor) save();
+  file = { id, title };
+  // A card remembers its own language. For the scratchpad, the address decides.
+  const remembered = store.get(`lang:${id}`);
+  const wishes = id === "main" ? [preferred, remembered] : [remembered, preferred];
+  lang = [...wishes, store.get("lang")].find(l => Object.hasOwn(LANGUAGES, l)) || "javascript";
+  showCode();
+  if (!run) clearOutput();
+}
+
+langSelect.addEventListener("change", () => setLanguage(langSelect.value));
+
+$("resetBtn").addEventListener("click", () => {
+  if (!editor) return;
+  // As an edit rather than a new text, so Ctrl+Z can undo it
+  editor.pushUndoStop();
+  editor.executeEdits("reset", [{ range: editor.getModel().getFullModelRange(), text: startingCode() }]);
+  editor.pushUndoStop();
+  editor.focus();
+  setStatus("Started over. Ctrl+Z brings your code back");
+});
+
+// Leaving within the 300 ms before a save
+window.addEventListener("pagehide", () => { if (editor) save(); });
+document.addEventListener("visibilitychange", () => { if (editor && document.hidden) save(); });
+
+// ── Messages from DayDeck ──────────────────────────────────
+// { type: "codedeck:open", card, title, lang, theme } — the same names work in
+// the address: ?card=…&title=…&lang=python&theme=light
+
+function openRequest({ card, title, lang: preferred, theme }) {
+  if (theme === "light" || theme === "dark") setTheme(theme);
+  const valid = typeof card === "string" && /^[\w-]{1,64}$/.test(card);
+  if (valid || !editor) {
+    openFile(valid ? card : "main", valid && typeof title === "string" ? title.replace(/\s+/g, " ").slice(0, 120) : "", preferred);
+  }
+}
+
+window.addEventListener("message", (e) => {
+  if (window.parent === window || e.source !== window.parent) return;
+  if (e.data?.type === "codedeck:open") openRequest(e.data);
+});
+
+// ── Typed input ────────────────────────────────────────────
+// The program waits inside sw.js (see there). Both sides can be first: the
+// question on the page, or the helper asking for the answer.
+
+const answers = new Map(); // id → text
+const askers  = new Map(); // id → port of the helper
+
+function answer(id, text) {
+  answers.set(id, text);
+  askers.get(id)?.postMessage(text);
+}
+
+const helperReady = (async () => {
+  if (!navigator.serviceWorker) return;
   try {
-    pyodide = await loadPyodide({
-      indexURL: "https://cdn.jsdelivr.net/pyodide/v0.25.1/full/",
+    navigator.serviceWorker.addEventListener("message", ({ data, ports }) => {
+      if (data?.type !== "codedeck:input") return;
+      if (answers.has(data.id)) ports[0].postMessage(answers.get(data.id));
+      else askers.set(data.id, ports[0]);
     });
-
-    // Pre-load micropip so we can install packages
-    await pyodide.loadPackage("micropip");
-
-    // Setup matplotlib to use non-interactive backend
-    // and capture plots as base64 images
-    await pyodide.runPythonAsync(`
-import sys
-import io
-
-# Setup matplotlib non-interactive backend
-try:
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-
-    # Capture plt.show() calls and convert to base64 PNG
-    _plots_captured = []
-
-    def _capture_show(*args, **kwargs):
-        buf = io.BytesIO()
-        plt.savefig(buf, format='png', bbox_inches='tight', dpi=100)
-        buf.seek(0)
-        import base64
-        img_b64 = base64.b64encode(buf.read()).decode('utf-8')
-        _plots_captured.append(img_b64)
-        plt.clf()
-
-    plt.show = _capture_show
-except Exception:
-    pass
-`);
-
-    pyodideReady = true;
-    pyodideLoading = false;
-    pyodideStatus.style.display = "none";
-    setStatus("Python ready");
-    return true;
-
-  } catch (err) {
-    pyodideLoading = false;
-    pyodideStatus.style.display = "none";
-    console.error("Pyodide failed to load:", err);
-    return false;
-  }
-}
-
-// ── Run JavaScript locally ─────────────────────────────────
-function runJSLocally(code, stdin) {
-  return new Promise((resolve) => {
-    const logs   = [];
-    const errors = [];
-    const stdinLines = (stdin || "").split("\n");
-    let lineIdx = 0;
-
-    const origLog   = console.log;
-    const origWarn  = console.warn;
-    const origError = console.error;
-
-    const fmt = (...args) => args.map(a => {
-      if (a === null) return "null";
-      if (a === undefined) return "undefined";
-      if (typeof a === "object") {
-        try { return JSON.stringify(a, null, 2); } catch { return String(a); }
-      }
-      return String(a);
-    }).join(" ");
-
-    console.log   = (...a) => { logs.push(fmt(...a)); origLog(...a); };
-    console.warn  = (...a) => { logs.push("! " + fmt(...a)); origWarn(...a); };
-    console.error = (...a) => { errors.push(fmt(...a)); origError(...a); };
-
-    let exitCode = 0;
-    try {
-      const readline = () => stdinLines[lineIdx++] ?? "";
-      // eslint-disable-next-line no-new-func
-      new Function("readline", code)(readline);
-    } catch (e) {
-      errors.push(e.toString());
-      exitCode = 1;
-    } finally {
-      console.log   = origLog;
-      console.warn  = origWarn;
-      console.error = origError;
-    }
-
-    resolve({
-      stdout:  logs.join("\n"),
-      stderr:  errors.join("\n"),
-      exitCode,
-      plots: [],
+    navigator.serviceWorker.startMessages();
+    const controlled = new Promise(resolve => {
+      if (navigator.serviceWorker.controller) resolve();
+      else navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
     });
+    await navigator.serviceWorker.register("sw.js");
+    navigator.serviceWorker.ready.then(reg => reg.active.postMessage("claim"));
+    await Promise.race([controlled, new Promise(r => setTimeout(r, 3000))]);
+  } catch { /* not available: programs then use the Input tab */ }
+})();
+
+function askInOutput(id) {
+  const form  = document.createElement("form");
+  const input = document.createElement("input");
+  form.className = "ask";
+  input.className = "ask-input";
+  input.placeholder = "type here, then Enter";
+  input.setAttribute("aria-label", "Input for the program");
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  form.append(input);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.remove();
+    setStatus("Running...", true);
+    answer(id, input.value);
   });
+  outputArea.append(form);
+  switchTab("output");
+  outputArea.scrollTop = outputArea.scrollHeight;
+  input.focus();
+  setStatus("Waiting for your input", true);
 }
 
-// ── Run Python via Pyodide ─────────────────────────────────
-async function runPython(code, stdin) {
-  const ready = await loadPyodideIfNeeded();
-  if (!ready) {
-    return {
-      stdout: "",
-      stderr: "Failed to load Python runtime. Check your internet connection.",
-      exitCode: 1,
-      plots: [],
-    };
-  }
+// ── Workers ────────────────────────────────────────────────
 
-  // Detect and load required packages
-  const packages = detectPackages(code);
-  if (packages.length > 0) {
-    setStatus("Installing " + packages.join(", ") + "...");
-    pyodideStatus.style.display = "flex";
-    pyodideMsg.textContent = "Installing " + packages.join(", ") + "...";
-    try {
-      await pyodide.loadPackage(packages.filter(p =>
-        ["numpy", "pandas", "matplotlib", "scipy", "sympy", "Pillow", "seaborn"].includes(p)
-      ));
-      // Use micropip for others
-      const micropip = pyodide.pyimport("micropip");
-      for (const pkg of packages) {
-        if (!["numpy", "pandas", "matplotlib", "scipy", "sympy", "Pillow", "seaborn"].includes(pkg)) {
-          try { await micropip.install(pkg); } catch {}
-        }
+let python = null; // Promise of the Python worker, kept between runs
+
+function newWorker(name) {
+  const worker = new Worker(`workers/${name}.js`);
+  worker.onmessage = ({ data }) => onWorkerMessage(worker, data);
+  worker.onerror   = (e) => { e.preventDefault(); onWorkerMessage(worker, { type: "failed" }); };
+  return worker;
+}
+
+function getPython() {
+  // The helper must be there first, or this worker could never ask for input
+  return python ??= helperReady.then(() => newWorker("python"));
+}
+
+function dropPython() {
+  python?.then(worker => worker.terminate());
+  python = null;
+}
+
+function onWorkerMessage(worker, message) {
+  const mine = run?.worker === worker;
+  switch (message.type) {
+    case "status": return setLoading(message.text);
+    case "ready":  return setLoading("");
+
+    case "failed":
+      setLoading("");
+      if (run && (mine || run.lang === "python")) {
+        addOutput("err", `${LANGUAGES[run.lang]} could not be loaded. Check the internet connection and run it again.\n`);
+        finish(1);
       }
-    } catch (e) {
-      console.warn("Package install warning:", e);
-    }
-    pyodideStatus.style.display = "none";
+      python?.then(w => { if (w === worker) dropPython(); });
+      return;
   }
+  if (!mine) return; // left over from a stopped program
 
-  // Set up stdin
-  const stdinLines = (stdin || "").split("\n");
-  let lineIdx = 0;
-  pyodide.globals.set("_stdin_lines", pyodide.toPy(stdinLines));
-
-  // Capture stdout and stderr
-  let stdout = "";
-  let stderr = "";
-  pyodide.setStdout({ batched: (s) => { stdout += s + "\n"; } });
-  pyodide.setStderr({ batched: (s) => { stderr += s + "\n"; } });
-
-  let exitCode = 0;
-
-  try {
-    // Inject stdin helper and reset plot capture
-    await pyodide.runPythonAsync(`
-_stdin_idx = 0
-_plots_captured = []
-
-def input(prompt=""):
-    global _stdin_idx
-    if _stdin_idx < len(_stdin_lines):
-        val = _stdin_lines[_stdin_idx]
-        _stdin_idx += 1
-        return val
-    return ""
-
-# Reset matplotlib state if available
-try:
-    import matplotlib.pyplot as plt
-    plt.clf()
-    plt.close('all')
-except:
-    pass
-`);
-
-    await pyodide.runPythonAsync(code);
-
-  } catch (e) {
-    stderr += e.toString();
-    exitCode = 1;
+  switch (message.type) {
+    case "start":
+      setLoading("");
+      run.startTime = performance.now();
+      return;
+    case "out":
+      for (const [kind, text] of message.parts) addOutput(kind, text);
+      return;
+    case "clear": outputArea.replaceChildren(); return;
+    case "input": askInOutput(message.id); return;
+    case "plot":  addPlot(message.png); return;
+    case "flood":
+      addOutput("note", "\nStopped: this program prints without end. Check the condition of your loop.\n");
+      return stop(true);
+    case "done": return onDone(message);
   }
-
-  // Collect any matplotlib plots
-  let plots = [];
-  try {
-    // Auto-save any open figures that weren't explicitly shown
-    await pyodide.runPythonAsync(`
-try:
-    import matplotlib.pyplot as plt
-    import io, base64
-    figs = [plt.figure(n) for n in plt.get_fignums()]
-    for fig in figs:
-        buf = io.BytesIO()
-        fig.savefig(buf, format='png', bbox_inches='tight', dpi=100)
-        buf.seek(0)
-        _plots_captured.append(base64.b64encode(buf.read()).decode('utf-8'))
-    plt.close('all')
-except:
-    pass
-`);
-    const captured = pyodide.globals.get("_plots_captured");
-    if (captured) {
-      plots = captured.toJs() || [];
-      captured.destroy();
-    }
-  } catch {}
-
-  return { stdout: stdout.trim(), stderr: stderr.trim(), exitCode, plots };
 }
 
-// ── Main run handler ───────────────────────────────────────
+// ── Run and stop ───────────────────────────────────────────
+
 runBtn.addEventListener("click", runCode);
+stopBtn.addEventListener("click", () => stop());
 
 async function runCode() {
-  if (isRunning || !monacoEditor) return;
-
-  const code  = monacoEditor.getValue().trim();
-  const stdin = stdinArea.value;
-
-  if (!code) {
-    appendOutput([{ type: "system", text: "Nothing to run. Write some code first!" }]);
+  if (run || !editor) return;
+  save();
+  const code = editor.getValue();
+  outputArea.replaceChildren();
+  plotsArea.replaceChildren(placeholder("No charts yet. Draw one with matplotlib in Python."));
+  $("plotsTab").textContent = "Plots";
+  switchTab("output");
+  if (!code.trim()) {
+    addOutput("note", "Nothing to run. Write some code first!\n");
     return;
   }
 
+  const current = run = { worker: null, lang, startTime: performance.now(), plots: 0, printed: false };
   setRunning(true);
-  switchTab("output");
-  clearOutputArea();
-  plotsArea.innerHTML = "<span class=\"output-placeholder\">Running...</span>";
+  setStatus("Running...", true);
 
-  const startTime = Date.now();
-  appendOutput([{ type: "system", text: "> Running " + (currentLang === "javascript" ? "JavaScript" : "Python") + "..." }]);
+  let worker;
+  if (lang === "python") worker = await getPython();
+  else { await helperReady; worker = run === current ? newWorker("javascript") : null; }
+  if (run !== current) return worker && current.lang === "javascript" && worker.terminate(); // stopped meanwhile
 
+  run.worker = worker;
+  const lines = stdinArea.value.replace(/\n$/, "");
+  worker.postMessage({ code, input: lines ? lines.split("\n") : [] });
+}
+
+function stop(silent) {
+  if (!run) return;
+  if (run.lang === "python") {
+    dropPython();
+    getPython(); // ready again for the next run
+  } else run.worker?.terminate();
+  if (!silent) addOutput("note", "\nStopped.\n");
+  finish(null);
+}
+
+async function onDone({ exitCode, hint, syntax, broken }) {
+  const current = run;
+  if (current.lang === "javascript") current.worker.terminate();
+  if (syntax) {
+    const line = await syntaxErrorLine();
+    if (run !== current) return;
+    if (line) addOutput("err", `    at main.js:${line}\n`);
+  }
+  if (broken) {
+    addOutput("err", `Python stopped working and was restarted: ${broken}\n`);
+    dropPython();
+    getPython();
+  }
+  if (hint) addOutput("note", `\n${hint}\n`);
+  finish(exitCode);
+}
+
+/** exitCode null: the program was stopped. */
+function finish(exitCode) {
+  const seconds = ((performance.now() - run.startTime) / 1000).toFixed(2);
+  outputArea.querySelector(".ask")?.remove();
+  if (exitCode !== null) {
+    if (!run.printed && !run.plots) addOutput("note", "(no output)\n");
+    addOutput("time", `exited with code ${exitCode}  |  ${seconds}s`);
+  }
+  if (run.plots) switchTab("plots");
+  run = null;
+  answers.clear();
+  askers.clear();
+  setRunning(false);
+  setStatus(exitCode === null ? "Stopped" : exitCode === 0 ? `Done in ${seconds}s` : `Exited with code ${exitCode}`);
+}
+
+/** The browser does not say where a syntax error is, but the editor knows. */
+async function syntaxErrorLine() {
   try {
-    let result;
-
-    if (currentLang === "javascript") {
-      result = await runJSLocally(code, stdin);
-    } else {
-      result = await runPython(code, stdin);
-    }
-
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
-    const lines   = [];
-
-    if (result.stdout) {
-      result.stdout.split("\n").forEach(line => lines.push({ type: "stdout", text: line }));
-    }
-    if (result.stderr) {
-      result.stderr.split("\n").filter(l => l.trim()).forEach(line => lines.push({ type: "stderr", text: line }));
-    }
-    if (!result.stdout && !result.stderr) {
-      lines.push({ type: "system", text: "(no output)" });
-    }
-
-    lines.push({ type: "time", text: "\n  exited with code " + result.exitCode + "  |  " + elapsed + "s" });
-    appendOutput(lines);
-
-    // Show plots
-    if (result.plots && result.plots.length > 0) {
-      plotsArea.innerHTML = "";
-      result.plots.forEach((b64, i) => {
-        const img = document.createElement("img");
-        img.src = "data:image/png;base64," + b64;
-        img.className = "plot-img";
-        img.alt = "Plot " + (i + 1);
-        plotsArea.appendChild(img);
-      });
-      switchTab("plots");
-    } else {
-      plotsArea.innerHTML = "<span class=\"output-placeholder\">No plots generated. Use plt.show() or plt.savefig() in Python.</span>";
-    }
-
-    setStatus(result.exitCode === 0 ? "Done in " + elapsed + "s" : "Exited with code " + result.exitCode);
-
-  } catch (err) {
-    appendOutput([{ type: "stderr", text: "Unexpected error: " + err.message }]);
-    setStatus("Error");
-  } finally {
-    setRunning(false);
-  }
+    const model  = editor.getModel();
+    const getter = await monaco.languages.typescript.getJavaScriptWorker();
+    const client = await getter(model.uri);
+    const [first] = await Promise.race([
+      client.getSyntacticDiagnostics(model.uri.toString()),
+      new Promise(resolve => setTimeout(resolve, 2000, [])),
+    ]);
+    return first && model.getPositionAt(first.start).lineNumber;
+  } catch { return null; }
 }
 
-// ── Output helpers ─────────────────────────────────────────
-function clearOutputArea() {
-  outputArea.innerHTML = "";
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.defaultPrevented) { e.preventDefault(); runCode(); }
+});
+
+// ── Output ─────────────────────────────────────────────────
+
+function placeholder(text) {
+  const span = document.createElement("span");
+  span.className = "output-placeholder";
+  span.textContent = text;
+  return span;
 }
 
-function appendOutput(lines) {
-  // Remove placeholder if present
-  const ph = outputArea.querySelector(".output-placeholder");
-  if (ph) ph.remove();
-
-  lines.forEach(function(item) {
+function addOutput(kind, text) {
+  const atEnd = outputArea.scrollHeight - outputArea.scrollTop - outputArea.clientHeight < 40;
+  const last  = outputArea.lastElementChild;
+  if (last?.dataset.kind === kind) last.append(text);
+  else {
     const span = document.createElement("span");
-    span.classList.add("out-line");
-    if      (item.type === "stdout") span.classList.add("out-stdout");
-    else if (item.type === "stderr") span.classList.add("out-stderr");
-    else if (item.type === "system") span.classList.add("out-system");
-    else if (item.type === "warn")   span.classList.add("out-warn");
-    else if (item.type === "time")   span.classList.add("out-time");
-    span.textContent = item.text;
-    outputArea.appendChild(span);
-  });
-  outputArea.scrollTop = outputArea.scrollHeight;
-}
-
-// ── Language switch ────────────────────────────────────────
-langSelect.addEventListener("change", function() {
-  currentLang = langSelect.value;
-
-  const labels = {
-    javascript: "EDITOR — JAVASCRIPT — runs in browser",
-    python:     "EDITOR — PYTHON — runs in browser via Pyodide",
-  };
-  const engines = {
-    javascript: "Browser (native)",
-    python:     pyodideReady ? "Pyodide (WebAssembly)" : "Pyodide (loads on first run)",
-  };
-
-  panelLabel.textContent    = labels[currentLang];
-  statusLang.textContent    = currentLang === "javascript" ? "JavaScript" : "Python";
-  statusEngine.textContent  = engines[currentLang];
-
-  if (monacoEditor) {
-    monaco.editor.setModelLanguage(monacoEditor.getModel(), currentLang);
-    monacoEditor.setValue(DEFAULTS[currentLang]);
+    span.className = "out-" + kind;
+    span.dataset.kind = kind;
+    span.textContent = text;
+    outputArea.append(span);
   }
-
-  // Pre-load Pyodide in background when Python is selected
-  if (currentLang === "python" && !pyodideReady && !pyodideLoading) {
-    loadPyodideIfNeeded();
-  }
-
-  setStatus("Switched to " + statusLang.textContent);
-});
-
-// ── Monaco setup ───────────────────────────────────────────
-require.config({
-  paths: { vs: "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs" }
-});
-
-require(["vs/editor/editor.main"], function() {
-  monacoEditor = monaco.editor.create(document.getElementById("monacoEditor"), {
-    value:    DEFAULTS[currentLang],
-    language: currentLang,
-    theme:    "vs-dark",
-    fontSize: 14,
-    fontFamily: "'JetBrains Mono', monospace",
-    fontLigatures: true,
-    lineNumbers: "on",
-    minimap: { enabled: false },
-    scrollBeyondLastLine: false,
-    automaticLayout: true,
-    tabSize: 4,
-    insertSpaces: true,
-    smoothScrolling: true,
-    cursorBlinking: "smooth",
-    cursorSmoothCaretAnimation: "on",
-    padding: { top: 12, bottom: 12 },
-    scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6 },
-  });
-
-  monacoEditor.onDidChangeCursorPosition(function(e) {
-    statusCursor.textContent = "Ln " + e.position.lineNumber + ", Col " + e.position.column;
-  });
-
-  // Ctrl+Enter / Cmd+Enter to run
-  monacoEditor.addCommand(
-    monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter,
-    function() { runCode(); }
-  );
-
-  setStatus("Ctrl+Enter to run  |  JS and Python run offline");
-});
-
-// ── UI helpers ─────────────────────────────────────────────
-clearBtn.addEventListener("click", function() {
-  outputArea.innerHTML  = "<span class=\"output-placeholder\">Hit Run to see output here...</span>";
-  plotsArea.innerHTML   = "<span class=\"output-placeholder\">Matplotlib plots will appear here...</span>";
-  setStatus("Cleared");
-});
-
-function setRunning(state) {
-  isRunning = state;
-  runBtn.classList.toggle("running", state);
-  runBtn.disabled = state;
-  runBtn.innerHTML = state
-    ? "<span class=\"spinner\"></span><span>Running...</span>"
-    : "<span class=\"run-icon\">&#9654;</span><span>Run</span>";
+  if (run && kind !== "note" && kind !== "time") run.printed = true;
+  if (atEnd) outputArea.scrollTop = outputArea.scrollHeight;
 }
 
-function setStatus(msg) {
-  statusMsg.textContent = msg;
-  setTimeout(function() {
-    if (statusMsg.textContent === msg) statusMsg.textContent = "Ready";
-  }, 5000);
+function addPlot(png) {
+  if (!run.plots) plotsArea.replaceChildren();
+  run.plots++;
+  const img = document.createElement("img");
+  img.src = "data:image/png;base64," + png;
+  img.className = "plot-img";
+  img.alt = `Chart ${run.plots}`;
+  plotsArea.append(img);
+  $("plotsTab").textContent = `Plots (${run.plots})`;
 }
 
-// ── Theme toggle ───────────────────────────────────────────
-themeBtn.addEventListener("click", function() {
-  isDark = !isDark;
-  document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
-  themeIcon.textContent = isDark ? "\u2600" : "\u263E";
-  if (monacoEditor) monaco.editor.setTheme(isDark ? "vs-dark" : "vs");
+function clearOutput() {
+  outputArea.replaceChildren(placeholder("Hit Run to see output here..."));
+  plotsArea.replaceChildren(placeholder("Matplotlib charts will appear here..."));
+  $("plotsTab").textContent = "Plots";
+}
+
+$("clearBtn").addEventListener("click", () => {
+  if (run) outputArea.querySelectorAll(":scope > :not(.ask)").forEach(e => e.remove());
+  else clearOutput();
 });
 
-// ── Tabs ───────────────────────────────────────────────────
-tabs.forEach(function(tab) {
-  tab.addEventListener("click", function() { switchTab(tab.dataset.tab); });
-});
+// ── Small helpers for the page ─────────────────────────────
+
+function setRunning(running) {
+  runBtn.hidden  = running;
+  stopBtn.hidden = !running;
+}
+
+function setLoading(text) {
+  $("loading").hidden = !text;
+  $("loadingText").textContent = text;
+}
+
+let statusTimer = null;
+function setStatus(text, stay) {
+  clearTimeout(statusTimer);
+  $("statusMsg").textContent = text;
+  if (!stay) statusTimer = setTimeout(() => { $("statusMsg").textContent = "Ready"; }, 5000);
+}
+
+document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => switchTab(tab.dataset.tab)));
 
 function switchTab(name) {
-  tabs.forEach(function(t) { t.classList.toggle("active", t.dataset.tab === name); });
-  tabContents.forEach(function(c) { c.classList.toggle("active", c.id === "tab-" + name); });
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".tab-content").forEach(c => c.classList.toggle("active", c.id === "tab-" + name));
 }
 
-// ── Drag resizer ───────────────────────────────────────────
-var isResizing = false, rStartY, rStartEditorH, rStartBottomH;
+// ── Theme ──────────────────────────────────────────────────
 
-resizer.addEventListener("mousedown", function(e) {
-  isResizing    = true;
-  rStartY       = e.clientY;
-  rStartEditorH = editorPanel.offsetHeight;
-  rStartBottomH = bottomPanel.offsetHeight;
-  document.body.style.cursor     = "ns-resize";
-  document.body.style.userSelect = "none";
+const isLight = () => document.documentElement.getAttribute("data-theme") === "light";
+
+function setTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  $("themeIcon").textContent = theme === "light" ? "\u263E" : "\u2600";
+  if (editor) monaco.editor.setTheme(theme === "light" ? "vs" : "vs-dark");
+}
+
+$("themeBtn").addEventListener("click", () => {
+  const next = isLight() ? "dark" : "light";
+  setTheme(next);
+  store.set("theme", next);
 });
 
-document.addEventListener("mousemove", function(e) {
-  if (!isResizing) return;
-  var dy = e.clientY - rStartY;
-  editorPanel.style.flex   = "none";
-  editorPanel.style.height = Math.max(120, rStartEditorH + dy) + "px";
-  bottomPanel.style.height = Math.max(80,  rStartBottomH - dy) + "px";
-  if (monacoEditor) monacoEditor.layout();
+// ── Divider ────────────────────────────────────────────────
+// The height is a share of the space, so it stays right when the window changes.
+// The smallest sizes are in style.css.
+
+const resizer = $("resizer");
+
+function setSplit(percent) {
+  bottomPanel.style.height = Math.min(85, Math.max(10, percent)) + "%";
+}
+function splitAt(y) {
+  const area = $("main").getBoundingClientRect();
+  return ((area.bottom - y) / area.height) * 100;
+}
+const saveSplit = () => store.set("split", parseFloat(bottomPanel.style.height));
+
+resizer.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  resizer.setPointerCapture(e.pointerId);
+});
+resizer.addEventListener("pointermove", (e) => {
+  if (resizer.hasPointerCapture(e.pointerId)) setSplit(splitAt(e.clientY));
+});
+resizer.addEventListener("lostpointercapture", saveSplit);
+resizer.addEventListener("keydown", (e) => {
+  const step = { ArrowUp: -20, ArrowDown: 20 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  setSplit(splitAt(resizer.getBoundingClientRect().bottom + step));
+  saveSplit();
 });
 
-document.addEventListener("mouseup", function() {
-  if (!isResizing) return;
-  isResizing = false;
-  document.body.style.cursor     = "";
-  document.body.style.userSelect = "";
-});
+// ── Start ──────────────────────────────────────────────────
+
+setTheme(isLight() ? "light" : "dark");
+if (Number(store.get("split"))) setSplit(Number(store.get("split")));
+clearOutput();
+openRequest(Object.fromEntries(new URLSearchParams(location.search)));
+
+const editorFailed = () => {
+  $("monacoEditor").replaceChildren(placeholder("The editor could not be loaded. Check the internet connection and refresh the page."));
+};
+
+if (!window.require) editorFailed();
+else {
+  require.config({ paths: { vs: "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs" } });
+  require(["vs/editor/editor.main"], () => {
+    const js = monaco.languages.typescript.javascriptDefaults;
+    js.setCompilerOptions({
+      ...js.getCompilerOptions(),
+      target: monaco.languages.typescript.ScriptTarget.ESNext,
+      module: monaco.languages.typescript.ModuleKind.ESNext,
+      moduleDetection: 3, // treat the code as its own file: allows await, and "name" as a variable
+    });
+    js.setDiagnosticsOptions({ ...js.getDiagnosticsOptions(), diagnosticCodesToIgnore: [1108] }); // "return" outside a function works here
+
+    editor = monaco.editor.create($("monacoEditor"), {
+      model: null,
+      theme: isLight() ? "vs" : "vs-dark",
+      fontSize: 14,
+      fontFamily: "'JetBrains Mono', monospace",
+      fontLigatures: true,
+      lineNumbers: "on",
+      minimap: { enabled: false },
+      scrollBeyondLastLine: false,
+      automaticLayout: true,
+      tabSize: 4,
+      insertSpaces: true,
+      smoothScrolling: true,
+      cursorBlinking: "smooth",
+      cursorSmoothCaretAnimation: "on",
+      padding: { top: 12, bottom: 12 },
+      scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6 },
+    });
+    showCode();
+    editor.onDidChangeModelContent(saveSoon);
+    editor.onDidChangeCursorPosition(({ position }) => {
+      $("statusCursor").textContent = `Ln ${position.lineNumber}, Col ${position.column}`;
+    });
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, runCode);
+    setStatus("Ctrl+Enter to run");
+  }, editorFailed);
+}

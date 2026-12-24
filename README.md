@@ -1,141 +1,92 @@
-# ▶ CodeDeck — Browser-Based JS & Python IDE
+# ▶ CodeDeck — JavaScript & Python in the browser
 
-A lightweight, zero-dependency online IDE that runs **JavaScript and Python entirely in your browser** — no backend, no server, no setup required.
+Write and run **JavaScript and Python** without installing anything. All code runs in your own browser; there is no server.
 
-JavaScript executes natively via the browser engine. Python runs through [Pyodide](https://pyodide.org/) (WebAssembly), bringing the full scientific Python stack offline — including NumPy, Pandas, Matplotlib, scikit-learn, SciPy, SymPy, and more.
+Live: <https://codedeck-phi.vercel.app/>. It also opens beside the coding cards in [DayDeck](https://day-deck.vercel.app/).
 
 ---
 
 ## ✨ Features
 
-- **Monaco Editor** — the same editor that powers VS Code, with syntax highlighting, IntelliSense, and smooth cursor animations
-- **JavaScript execution** — runs instantly in the browser, zero latency
-- **Python via Pyodide** — full CPython 3.x runtime compiled to WebAssembly, runs completely offline after initial load
-- **Auto package detection** — scans your imports and automatically loads the right Pyodide packages before running
-- **Matplotlib plot capture** — `plt.show()` renders PNG plots inline inside a dedicated Plots tab
-- **Stdin / Input support** — provide multi-line program input before running, with full `input()` support in Python
-- **Tabbed output panel** — separate tabs for Output, Plots, and Stdin
-- **Draggable split layout** — resize the editor and output panels with a drag handle
-- **Dark & Light themes** — toggle between VS Code dark and light themes, synced across Monaco and the UI
-- **Status bar** — live cursor position, active language, execution engine, and run status
-- **Keyboard shortcut** — `Ctrl+Enter` / `Cmd+Enter` to run
-
----
-
-## 🧪 Supported Python Libraries
-
-CodeRun auto-detects and loads the following packages from your imports:
-
-| Import name | Package loaded |
-|---|---|
-| `numpy` / `np` | numpy |
-| `pandas` / `pd` | pandas |
-| `matplotlib` / `plt` | matplotlib |
-| `sklearn` | scikit-learn |
-| `scipy` | scipy |
-| `sympy` | sympy |
-| `PIL` | Pillow |
-| `cv2` | opencv-python |
-| `seaborn` / `sns` | seaborn |
-| `plotly` | plotly |
-| `statsmodels` | statsmodels |
-
-Additional packages can be installed at runtime via `micropip`.
-
----
-
-## 🚀 Getting Started
-
-CodeRun is a fully static project — just open `index.html` in any modern browser.
-
-### Option 1 — Open directly
-
-```bash
-git clone https://github.com/your-username/CodeDeck.git
-cd CodeDeck
-# Open index.html in your browser
-open index.html        # macOS
-start index.html       # Windows
-xdg-open index.html    # Linux
-```
-
-### Option 2 — Serve locally (recommended for Pyodide)
-
-```bash
-# Python
-python -m http.server 8080
-
-# Node.js
-npx serve .
-```
-
-Then visit `http://localhost:8080`.
-
-> **Note:** Pyodide loads from a CDN on first use and requires an internet connection the first time Python is selected. After that, the runtime is cached by the browser.
-
----
-
-## 📁 Project Structure
-
-```
-CodeDeck/
-├── index.html     # App shell, layout, and CDN script tags
-├── script.js      # All IDE logic — Monaco setup, JS runner, Pyodide bridge, UI
-├── style.css      # Full UI styling with CSS variables for dark/light theming
-└── update.bat     # Windows helper script
-```
-
----
-
-## 🛠 Tech Stack
-
-| Technology | Role |
-|---|---|
-| **Monaco Editor** v0.44 | Code editor (VS Code engine) |
-| **Pyodide** v0.25.1 | Python runtime via WebAssembly |
-| **Pyodide micropip** | Runtime Python package installer |
-| **JetBrains Mono** | Editor font |
-| **Vanilla JS** | All app logic, no framework |
-| **CSS Variables** | Theming system |
-
-No build step. No npm. No bundler. Pure HTML, CSS, and JavaScript.
-
----
-
-## ⌨️ Keyboard Shortcuts
+- **Monaco Editor**, the editor of VS Code
+- **Run and Stop.** Programs run in the background, so an endless loop never freezes the page
+- **Real input.** `input()` in Python and `prompt()` in JavaScript ask in the output and wait for your answer
+- **Your code is saved** in the browser while you type, separately for JavaScript and Python
+- **Python libraries load by themselves** when you import them: numpy, pandas, matplotlib, scikit-learn, scipy, sympy, requests, sqlite3, beautifulsoup4, seaborn and many more
+- **Charts** from matplotlib appear in the Plots tab
+- **JavaScript output like Node.js**, including `async`, timers, `fetch` and `console.table`
+- **Short error messages** with the right line number
+- **Dark and light theme**, and a layout that also fits a phone
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Enter` / `Cmd+Enter` | Run code |
+| `Ctrl+Enter` / `Cmd+Enter` | Run |
 
 ---
 
-## 📦 How Python Execution Works
+## Good to know
 
-1. On first Python run, Pyodide (~10MB) is fetched from the CDN and initialized
-2. A custom `input()` function is injected, reading from the Stdin tab line by line
-3. `stdout` and `stderr` are redirected and captured separately
-4. Matplotlib is patched to use the non-interactive `Agg` backend; `plt.show()` is overridden to capture figures as base64 PNG and display them in the Plots tab
-5. Any open figures not explicitly shown are auto-saved at the end of execution
-6. The runtime is cached by the browser — subsequent runs are fast
+- **Internet** is needed to load the editor, and Python the first time. After that the browser keeps most of it.
+- **Every run starts fresh**: variables from the last run are gone. Files that a Python program writes stay until you refresh the page or press Stop.
+- **Saved code stays in this browser.** It does not sync between devices, and clearing the browser's data removes it. Inside DayDeck, the browser keeps a separate storage, so code written there does not show up on the CodeDeck site itself.
+- **Not possible in a browser**: programs that open windows or servers (tkinter, turtle, pygame, Flask, sockets) and Node.js modules such as `fs`. Use VS Code for those.
+- **Web requests** from Python or `fetch` only work with websites that allow it.
 
 ---
 
-## 🌐 Browser Compatibility
+## 📁 Files
 
-Works in all modern browsers. Requires:
-- WebAssembly support (for Pyodide)
-- ES2020+ JavaScript
-- Internet connection on first Python run (for CDN assets)
+```
+index.html              The page
+style.css               Look, dark and light
+script.js               Editor, output, saved code, layout
+sw.js                   Lets a running program wait for typed input
+workers/python.js       Runs Python (Pyodide)
+workers/javascript.js   Runs JavaScript
+workers/shared.js       Printing and input for both
+favicon.svg             Tab icon
+update.bat              Windows helper: commit and push
+```
+
+No build step and no packages: plain HTML, CSS and JavaScript. Monaco 0.44 and Pyodide 0.25.1 (Python 3.11) come from a CDN.
+
+---
+
+## Opening it from another page
+
+The address can say how to start:
+
+```
+https://codedeck-phi.vercel.app/?lang=python&theme=light&card=my-id&title=My%20exercise
+```
+
+| Name | Meaning |
+|---|---|
+| `lang` | `javascript` or `python` |
+| `theme` | `dark` or `light` |
+| `card` | An id. Each one has its own saved code |
+| `title` | Name shown above the editor |
+
+A page that shows CodeDeck in a frame can switch cards without loading it again:
+
+```js
+frame.contentWindow.postMessage({ type: "codedeck:open", card, title, lang, theme }, "https://codedeck-phi.vercel.app");
+```
+
+---
+
+## 🚀 Run it on your computer
+
+It needs a small web server; opening `index.html` directly does not work, because browsers block background programs there.
+
+```bash
+python -m http.server 8080
+```
+
+Then open <http://localhost:8080>.
 
 ---
 
 ## 📄 License
 
-MIT License — free to use, fork, and modify.
-
----
-
-## 🙋 Contributing
-
-Pull requests are welcome! If you find a bug or want to suggest a feature, please open an issue.
+MIT
